@@ -1,0 +1,185 @@
+// Prisma schema - Vocal Slim Backend (MVP)
+// Tabelas com UUID, createdAt/updatedAt. Preparado para multiusuario,
+// mas sem obrigar login: sessoes podem ser anonimas (userId null).
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ----------------------------- Enums -----------------------------
+
+enum ScaleType {
+  MAJOR
+  MINOR
+}
+
+enum SessionStatus {
+  ACTIVE
+  FINISHED
+  ABANDONED
+}
+
+// Status de cada medicao enviada pelo front.
+enum MeasurementStatus {
+  IN_TUNE
+  TOO_LOW
+  TOO_HIGH
+  UNSTABLE
+  SILENCE
+}
+
+// ----------------------------- Models ----------------------------
+
+/// Usuario. Opcional no MVP: sessoes podem existir sem usuario.
+model User {
+  id          String   @id @default(uuid()) @db.Uuid
+  email       String?  @unique
+  displayName String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  sessions VocalSession[]
+
+  @@map("users")
+}
+
+/// Exercicio: template reutilizavel com uma sequencia de notas alvo (steps).
+model Exercise {
+  id          String     @id @default(uuid()) @db.Uuid
+  name        String
+  description String?
+  scaleRoot   String? // ex.: "C"
+  scaleType   ScaleType?
+  // Tolerancias de afinacao especificas do exercicio (em cents).
+  toleranceCents Int     @default(25)
+  warningCents   Int     @default(50)
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+
+  steps    ExerciseStep[]
+  sessions VocalSession[]
+
+  @@map("exercises")
+}
+
+/// Passo de um exercicio: uma nota alvo na sequencia.
+model ExerciseStep {
+  id         String   @id @default(uuid()) @db.Uuid
+  exerciseId String   @db.Uuid
+  order      Int
+  note       String // ex.: "C", "F#"
+  octave     Int // ex.: 4
+  durationMs Int? // duracao sugerida do passo
+  label      String?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  exercise Exercise @relation(fields: [exerciseId], references: [id], onDelete: Cascade)
+
+  @@unique([exerciseId, order])
+  @@index([exerciseId])
+  @@map("exercise_steps")
+}
+
+/// Sessao de treino vocal. Pode ser anonima (userId null).
+model VocalSession {
+  id         String        @id @default(uuid()) @db.Uuid
+  userId     String?       @db.Uuid
+  exerciseId String?       @db.Uuid
+  status     SessionStatus @default(ACTIVE)
+
+  // Tonalidade configurada para a sessao (opcional).
+  scaleRoot String?
+  scaleType ScaleType?
+
+  // Tolerancias efetivas da sessao (copiadas do exercicio ou do payload).
+  toleranceCents Int @default(25)
+  warningCents   Int @default(50)
+
+  startedAt  DateTime  @default(now())
+  finishedAt DateTime?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  user         User?              @relation(fields: [userId], references: [id], onDelete: SetNull)
+  exercise     Exercise?          @relation(fields: [exerciseId], references: [id], onDelete: SetNull)
+  targetNotes  TargetNote[]
+  measurements VocalMeasurement[]
+  result       SessionResult?
+
+  @@index([userId])
+  @@index([status])
+  @@map("vocal_sessions")
+}
+
+/// Nota alvo de uma sessao (snapshot da sequencia no momento do start).
+model TargetNote {
+  id         String   @id @default(uuid()) @db.Uuid
+  sessionId  String   @db.Uuid
+  order      Int
+  note       String
+  octave     Int
+  durationMs Int?
+  createdAt  DateTime @default(now())
+
+  session VocalSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@unique([sessionId, order])
+  @@index([sessionId])
+  @@map("target_notes")
+}
+
+/// Medicao individual de pitch enviada pelo front durante a sessao.
+model VocalMeasurement {
+  id             String            @id @default(uuid()) @db.Uuid
+  sessionId      String            @db.Uuid
+  timestampMs    Int // timestamp relativo ao inicio da sessao
+  frequencyHz    Float
+  detectedNote   String?
+  detectedOctave Int?
+  centsDeviation Float?
+  targetNote     String?
+  targetOctave   Int?
+  status         MeasurementStatus
+  createdAt      DateTime          @default(now())
+
+  session VocalSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@index([sessionId])
+  @@index([sessionId, timestampMs])
+  @@map("vocal_measurements")
+}
+
+/// Resultado consolidado de uma sessao (calculado no finish).
+model SessionResult {
+  id        String @id @default(uuid()) @db.Uuid
+  sessionId String @unique @db.Uuid
+
+  totalMeasurements Int
+  // Tempos em milissegundos por status.
+  timeInTuneMs   Int
+  timeTooHighMs  Int
+  timeTooLowMs   Int
+  timeUnstableMs Int
+  timeSilenceMs  Int
+
+  accuracyPercent       Float // % de acerto (tempo afinado / tempo com voz)
+  averageDeviationCents Float // desvio medio absoluto (cents)
+  maxDeviationCents     Float // maior desvio (cents)
+  noteStability         Float // 0-100, quanto mais estavel, maior
+  inKey                 Boolean // permaneceu dentro da tonalidade?
+  inKeyPercent          Float // % de notas com voz dentro da escala
+  summary               String // resumo textual simples (pt-BR)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  session VocalSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@map("session_results")
+}

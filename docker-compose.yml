@@ -1,0 +1,53 @@
+# Sobe o PostgreSQL para desenvolvimento local.
+# Uso:  docker compose up -d
+#
+# As credenciais vem do arquivo .env (veja .env.example).
+# O servico "api" fica comentado por padrao: durante o desenvolvimento
+# normalmente rodamos a API com `npm run start:dev` no host e usamos
+# apenas o banco via Docker. Descomente para rodar tudo em containers.
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: vocal_slim_db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-vocal}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-vocal_secret}
+      POSTGRES_DB: ${POSTGRES_DB:-vocal_slim}
+    ports:
+      - '${POSTGRES_PORT:-5432}:5432'
+    volumes:
+      - vocal_slim_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U ${POSTGRES_USER:-vocal} -d ${POSTGRES_DB:-vocal_slim}']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ----------------------------------------------------------------
+  # API (opcional). Para rodar a API tambem em container:
+  #   1. Garanta que DATABASE_URL aponte para o host "postgres"
+  #      (ex.: postgresql://vocal:vocal_secret@postgres:5432/vocal_slim?schema=public)
+  #   2. docker compose --profile full up --build
+  # ----------------------------------------------------------------
+  # api:
+  #   build:
+  #     context: .
+  #     dockerfile: Dockerfile
+  #   container_name: vocal_slim_api
+  #   restart: unless-stopped
+  #   profiles: ['full']
+  #   depends_on:
+  #     postgres:
+  #       condition: service_healthy
+  #   environment:
+  #     NODE_ENV: production
+  #     PORT: 3000
+  #     DATABASE_URL: postgresql://${POSTGRES_USER:-vocal}:${POSTGRES_PASSWORD:-vocal_secret}@postgres:5432/${POSTGRES_DB:-vocal_slim}?schema=public
+  #   ports:
+  #     - '${PORT:-3000}:3000'
+
+volumes:
+  vocal_slim_pgdata:
+    driver: local
